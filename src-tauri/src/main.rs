@@ -351,27 +351,41 @@ fn get_hardware_status() -> HardwareStatus {
     HardwareStatus { gpu: detect_gpu(), battery: detect_battery() }
 }
 
+fn checked_power_command(result: std::io::Result<std::process::Output>, label: &str) -> Result<(), String> {
+    let output = result.map_err(|e| format!("{label}: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        Err(if detail.is_empty() {
+            format!("{label} failed with status {}", output.status)
+        } else {
+            format!("{label}: {detail}")
+        })
+    }
+}
+
 #[tauri::command]
-fn checked_power_command(result: std::io::Result<std::process::Output>, label: &str) -> Result<(), String> {\n    let output = result.map_err(|e| format!("{label}: {e}"))?;\n    if output.status.success() { Ok(()) } else {\n        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();\n        Err(if detail.is_empty() { format!("{label} failed with status {}", output.status) } else { format!("{label}: {detail}") })\n    }\n}\n\n#[tauri::command]\nfn schedule_power_action(action: String) -> Result<(), String> {
+fn schedule_power_action(action: String) -> Result<(), String> {
     match action.as_str() {
         "shutdown" => {
             #[cfg(target_os = "windows")]
-            let result = Command::new("shutdown").args(["/s", "/t", "30", "/c", "SYSTEM-V requested shutdown"]).spawn();
+            let result = Command::new("shutdown").args(["/s", "/t", "30", "/c", "SYSTEM-V requested shutdown"]).output();
             #[cfg(target_os = "macos")]
-            let result = Command::new("osascript").args(["-e", "do shell script \"shutdown -h +1\" with administrator privileges"]).spawn();
+            let result = Command::new("osascript").args(["-e", r#"do shell script "shutdown -h +1" with administrator privileges"#]).output();
             #[cfg(all(unix, not(target_os = "macos")))]
-            let result = Command::new("shutdown").args(["-h", "+1"]).spawn();
-            result.map(|_| ()).map_err(|e| format!("Could not schedule shutdown: {e}"))
-        },
+            let result = Command::new("shutdown").args(["-h", "+1"]).output();
+            checked_power_command(result, "Could not schedule shutdown")
+        }
         "restart" => {
             #[cfg(target_os = "windows")]
-            let result = Command::new("shutdown").args(["/r", "/t", "30", "/c", "SYSTEM-V requested restart"]).spawn();
+            let result = Command::new("shutdown").args(["/r", "/t", "30", "/c", "SYSTEM-V requested restart"]).output();
             #[cfg(target_os = "macos")]
-            let result = Command::new("osascript").args(["-e", "do shell script \"shutdown -r +1\" with administrator privileges"]).spawn();
+            let result = Command::new("osascript").args(["-e", r#"do shell script "shutdown -r +1" with administrator privileges"#]).output();
             #[cfg(all(unix, not(target_os = "macos")))]
-            let result = Command::new("shutdown").args(["-r", "+1"]).spawn();
-            result.map(|_| ()).map_err(|e| format!("Could not schedule restart: {e}"))
-        },
+            let result = Command::new("shutdown").args(["-r", "+1"]).output();
+            checked_power_command(result, "Could not schedule restart")
+        }
         _ => Err("Unknown power action".into())
     }
 }
@@ -381,7 +395,7 @@ fn cancel_power_action() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let result = Command::new("shutdown").arg("/a").output();
     #[cfg(target_os = "macos")]
-    let result = Command::new("osascript").args(["-e", "do shell script \"shutdown -c\" with administrator privileges"]).spawn();
+    let result = Command::new("osascript").args(["-e", r#"do shell script "shutdown -c" with administrator privileges"#]).output();
     #[cfg(all(unix, not(target_os = "macos")))]
     let result = Command::new("shutdown").arg("-c").output();
     checked_power_command(result, "Could not cancel scheduled power action")
