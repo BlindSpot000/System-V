@@ -312,7 +312,7 @@ fn detect_battery() -> BatteryInfo {
                 let design = read_num("energy_full_design").or_else(|| read_num("charge_full_design"));
                 let health = full.zip(design).filter(|(_, d)| *d > 0.0).map(|(f,d)| (f/d*100.0).clamp(0.0,100.0));
                 let status = fs::read_to_string(path.join("status")).unwrap_or_default().to_lowercase();
-                return BatteryInfo { present: true, charge_percent: charge, is_charging: Some(status.contains("charging") || status.contains("full")), health_percent: health, time_remaining_minutes: None, source: "Linux power_supply".into() };
+                return BatteryInfo { present: true, charge_percent: charge, is_charging: Some(status.contains("charging")), health_percent: health, time_remaining_minutes: None, source: "Linux power_supply".into() };
             }
         }
     }
@@ -352,7 +352,7 @@ fn get_hardware_status() -> HardwareStatus {
 }
 
 #[tauri::command]
-fn schedule_power_action(action: String) -> Result<(), String> {
+fn checked_power_command(result: std::io::Result<std::process::Output>, label: &str) -> Result<(), String> {\n    let output = result.map_err(|e| format!("{label}: {e}"))?;\n    if output.status.success() { Ok(()) } else {\n        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();\n        Err(if detail.is_empty() { format!("{label} failed with status {}", output.status) } else { format!("{label}: {detail}") })\n    }\n}\n\n#[tauri::command]\nfn schedule_power_action(action: String) -> Result<(), String> {
     match action.as_str() {
         "shutdown" => {
             #[cfg(target_os = "windows")]
@@ -379,12 +379,12 @@ fn schedule_power_action(action: String) -> Result<(), String> {
 #[tauri::command]
 fn cancel_power_action() -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    let result = Command::new("shutdown").arg("/a").spawn();
+    let result = Command::new("shutdown").arg("/a").output();
     #[cfg(target_os = "macos")]
     let result = Command::new("osascript").args(["-e", "do shell script \"shutdown -c\" with administrator privileges"]).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let result = Command::new("shutdown").arg("-c").spawn();
-    result.map(|_| ()).map_err(|e| format!("Could not cancel scheduled power action: {e}"))
+    let result = Command::new("shutdown").arg("-c").output();
+    checked_power_command(result, "Could not cancel scheduled power action")
 }
 
 fn main() {
