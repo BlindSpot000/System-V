@@ -3,12 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   Activity, Cpu, Database, HardDrive, MemoryStick, Monitor, Network,
   RefreshCw, Terminal, Wifi, Clock3, Gauge, CircleHelp, FolderOpen,
-  ArrowDownToLine, ArrowUpFromLine, ListTree,
+  ArrowDownToLine, ArrowUpFromLine, ListTree, BatteryCharging, Power, RotateCcw, Zap,
 } from "lucide-react";
 
 type DiskInfo = { name: string; mount_point: string; total_bytes: number; available_bytes: number };
 type ProcessInfo = { pid: number; name: string; cpu_usage: number; memory_bytes: number };
-type SystemSnapshot = {
+type HardwareStatus = {\n  gpu: { name: string | null; utilization_percent: number | null; temperature_c: number | null; memory_used_bytes: number | null; memory_total_bytes: number | null; source: string };\n  battery: { present: boolean; charge_percent: number | null; is_charging: boolean | null; health_percent: number | null; time_remaining_minutes: number | null; source: string };\n};\ntype SystemSnapshot = {
   os_name: string | null;
   host_name: string | null;
   cpu_name: string;
@@ -74,7 +74,7 @@ export default function App() {
   const [cpuHistory, setCpuHistory] = useState<number[]>([]);
   const [memoryHistory, setMemoryHistory] = useState<number[]>([]);
   const [activeSection, setActiveSection] = useState("Overview");
-  const [wifiSsid, setWifiSsid] = useState<string | null>(null);
+  const [wifiSsid, setWifiSsid] = useState<string | null>(null);\n  const [hardware, setHardware] = useState<HardwareStatus | null>(null);\n  const [powerPending, setPowerPending] = useState(false);
 
   const refresh = async () => {
     try {
@@ -92,17 +92,17 @@ export default function App() {
   useEffect(() => {
     void refresh();
     const timer = window.setInterval(() => void refresh(), 2000);
-    const loadWifi = () => invoke<string | null>("get_wifi_ssid").then(setWifiSsid).catch(() => setWifiSsid(null));
+    const loadWifi = () => invoke<string | null>("get_wifi_ssid").then(setWifiSsid).catch(() => setWifiSsid(null));\n    const loadHardware = () => invoke<HardwareStatus>("get_hardware_status").then(setHardware).catch(() => setHardware(null));
     void loadWifi();
     const wifiTimer = window.setInterval(loadWifi, 30000);
-    return () => { window.clearInterval(timer); window.clearInterval(wifiTimer); };
+    return () => { window.clearInterval(timer); window.clearInterval(wifiTimer); window.clearInterval(hardwareTimer); };
   }, []);
 
   const memoryPercent = snapshot ? percent(snapshot.memory_used_bytes, snapshot.memory_total_bytes) : 0;
   const totalDisk = useMemo(() => snapshot?.disks.reduce((sum, disk) => sum + disk.total_bytes, 0) ?? 0, [snapshot]);
   const availableDisk = useMemo(() => snapshot?.disks.reduce((sum, disk) => sum + disk.available_bytes, 0) ?? 0, [snapshot]);
 
-  const runAction = async (action: string) => {
+  const runPowerAction = async (action: "shutdown" | "restart") => {\n    const label = action === "shutdown" ? "shut down" : "restart";\n    if (!window.confirm(`Schedule this computer to ${label} in about 30–60 seconds? Save your work first. You can cancel from SYSTEM-V during the grace period.`)) return;\n    setBusy(true);\n    try { await invoke("schedule_power_action", { action }); setPowerPending(true); setError(""); }\n    catch (err) { setError(String(err)); }\n    finally { setBusy(false); }\n  };\n  const cancelPowerAction = async () => {\n    setBusy(true);\n    try { await invoke("cancel_power_action"); setPowerPending(false); setError(""); }\n    catch (err) { setError(String(err)); }\n    finally { setBusy(false); }\n  };\n\n  const runAction = async (action: string) => {
     setBusy(true);
     try { await invoke(action); setError(""); }
     catch (err) { setError(String(err)); }
@@ -119,7 +119,7 @@ export default function App() {
         { name: "Performance", icon: Activity },
         { name: "Storage", icon: HardDrive },
         { name: "Network", icon: Network },
-        { name: "Processes", icon: ListTree },
+        { name: "Processes", icon: ListTree },\n        { name: "Hardware", icon: Zap },\n        { name: "Power", icon: Power },
       ].map(({ name, icon: Icon }) => <button key={name} className={`nav-item ${activeSection === name ? "active" : ""}`} onClick={() => setActiveSection(name)}><Icon size={18} /><span>{name}</span></button>)}
       <div className="sidebar-bottom"><span className="status-dot" />LOCAL DEVICE</div>
     </aside>
@@ -195,7 +195,38 @@ export default function App() {
         <div className="detail-row"><span>System uptime</span><strong>{snapshot ? duration(snapshot.uptime_seconds) : "—"}</strong></div>
       </section>}
 
-      <footer><span>SYSTEM-V <b>0.2.0</b></span><span><Clock3 size={13} /> Refreshes every 2 seconds</span></footer>
+
+      {(activeSection === "Overview" || activeSection === "Hardware") && <section className="hardware-grid">
+        <section className="panel">
+          <div className="panel-heading"><div><span className="eyebrow">GRAPHICS ADAPTER</span><h3>GPU telemetry</h3></div><Zap size={18}/></div>
+          <div className="detail-row"><span>Adapter</span><strong>{hardware?.gpu.name || "Detecting / unavailable"}</strong></div>
+          <div className="detail-row"><span>Utilization</span><strong>{hardware?.gpu.utilization_percent == null ? "Unavailable" : `${hardware.gpu.utilization_percent.toFixed(0)}%`}</strong></div>
+          <div className="detail-row"><span>Temperature</span><strong>{hardware?.gpu.temperature_c == null ? "Unavailable" : `${hardware.gpu.temperature_c.toFixed(0)}°C`}</strong></div>
+          <div className="detail-row"><span>VRAM</span><strong>{hardware?.gpu.memory_used_bytes == null || hardware.gpu.memory_total_bytes == null ? "Unavailable" : `${bytes(hardware.gpu.memory_used_bytes)} / ${bytes(hardware.gpu.memory_total_bytes)}`}</strong></div>
+          <p className="muted hardware-source">{hardware?.gpu.source || "Waiting for GPU detection"}</p>
+        </section>
+        <section className="panel">
+          <div className="panel-heading"><div><span className="eyebrow">PORTABLE POWER</span><h3>Battery status</h3></div><BatteryCharging size={18}/></div>
+          <div className="battery-charge">{hardware?.battery.charge_percent == null ? "N/A" : `${hardware.battery.charge_percent.toFixed(0)}%`}</div>
+          <Meter value={hardware?.battery.charge_percent ?? 0} tone="green"/>
+          <div className="detail-row"><span>State</span><strong>{!hardware?.battery.present ? "No battery detected" : hardware.battery.is_charging == null ? "Status unavailable" : hardware.battery.is_charging ? "Charging" : "On battery / not charging"}</strong></div>
+          <div className="detail-row"><span>Battery health</span><strong>{hardware?.battery.health_percent == null ? "Unavailable" : `${hardware.battery.health_percent.toFixed(0)}%`}</strong></div>
+          <div className="detail-row"><span>Time remaining</span><strong>{hardware?.battery.time_remaining_minutes == null ? "Unavailable" : `${hardware.battery.time_remaining_minutes} min`}</strong></div>
+          <p className="muted hardware-source">{hardware?.battery.source || "Waiting for battery detection"}</p>
+        </section>
+      </section>}
+
+      {(activeSection === "Overview" || activeSection === "Power") && <section className="panel power-panel">
+        <div className="panel-heading"><div><span className="eyebrow">SYSTEM CONTROLS</span><h3>Power options</h3></div><Power size={18}/></div>
+        <p className="muted">Save your work before using these controls. Actions are scheduled with a short grace period.</p>
+        <div className="power-actions">
+          <button className="power-button shutdown" onClick={() => void runPowerAction("shutdown")} disabled={busy}><Power size={17}/> Shut down</button>
+          <button className="power-button restart" onClick={() => void runPowerAction("restart")} disabled={busy}><RotateCcw size={17}/> Restart</button>
+          <button className="power-button cancel" onClick={() => void cancelPowerAction()} disabled={busy || !powerPending}>Cancel scheduled action</button>
+        </div>
+        {powerPending && <p className="power-warning">A power action was requested. Use cancel if you changed your mind; operating-system permissions may affect cancellation.</p>}
+      </section>}
+\n      <footer><span>SYSTEM-V <b>0.2.0</b></span><span><Clock3 size={13} /> Refreshes every 2 seconds</span></footer>
     </section>
   </main>;
 }
