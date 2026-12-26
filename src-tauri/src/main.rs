@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use sysinfo::{Components, Disks, Networks, System};
 
 #[derive(Serialize)]
@@ -32,7 +33,9 @@ struct SystemSnapshot {
 
 #[tauri::command]
 fn get_system_snapshot() -> SystemSnapshot {
-    let mut system = System::new_all();
+    static SYSTEM: OnceLock<Mutex<System>> = OnceLock::new();
+    let shared_system = SYSTEM.get_or_init(|| Mutex::new(System::new_all()));
+    let mut system = shared_system.lock().expect("system metrics lock poisoned");
     system.refresh_all();
 
     let cpu_usage = if system.cpus().is_empty() {
