@@ -292,7 +292,7 @@ fn detect_gpu() -> GpuInfo {
 fn parse_key(text: &str, key: &str) -> Option<f32> {
     text.lines().find_map(|line| {
         let (k, value) = line.split_once('=')?;
-        if k.trim() == key { value.trim().parse::<f32>().ok() } else { None }
+        if k.trim().trim_matches('"') == key { value.trim().parse::<f32>().ok() } else { None }
     })
 }
 
@@ -381,7 +381,7 @@ fn cancel_power_action() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let result = Command::new("shutdown").arg("/a").spawn();
     #[cfg(target_os = "macos")]
-    let result = Command::new("osascript").args(["-e", "do shell script \"killall shutdown 2>/dev/null || true\" with administrator privileges"]).spawn();
+    let result = Command::new("osascript").args(["-e", "do shell script \"shutdown -c\" with administrator privileges"]).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
     let result = Command::new("shutdown").arg("-c").spawn();
     result.map(|_| ()).map_err(|e| format!("Could not cancel scheduled power action: {e}"))
