@@ -118,7 +118,7 @@ export default function App() {
         <StatCard title="PROCESSOR" value={snapshot ? `${snapshot.cpu_usage.toFixed(0)}%` : "—"} detail={snapshot?.cpu_name || "Waiting for system data"} icon={Cpu} tone="blue" meter={snapshot?.cpu_usage ?? 0} />
         <StatCard title="MEMORY" value={snapshot ? `${memoryPercent.toFixed(0)}%` : "—"} detail={snapshot ? `${bytes(snapshot.memory_used_bytes)} / ${bytes(snapshot.memory_total_bytes)}` : "Waiting for system data"} icon={MemoryStick} tone="violet" meter={memoryPercent} />
         <StatCard title="STORAGE" value={snapshot && totalDisk ? `${diskPercent.toFixed(0)}%` : "—"} detail={snapshot ? `${bytes(totalDisk - availableDisk)} used / ${bytes(totalDisk)}` : "Waiting for system data"} icon={HardDrive} tone="amber" meter={diskPercent} />
-        <StatCard title="CPU TEMPERATURE" value={snapshot?.cpu_temperature_c == null ? "N/A" : `${snapshot.cpu_temperature_c.toFixed(0)}°C`} detail="Hardware sensor availability varies" icon={Gauge} tone="green" />
+        <StatCard title="SENSOR TEMPERATURE" value={snapshot?.cpu_temperature_c == null ? "N/A" : `${snapshot.cpu_temperature_c.toFixed(0)}°C`} detail="Average of available hardware sensors" icon={Gauge} tone="green" />
       </div>
 
       <div className="content-grid">
