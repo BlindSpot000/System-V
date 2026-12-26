@@ -227,6 +227,166 @@ fn open_network_settings() -> Result<(), String> {
     result.map(|_| ()).map_err(|error| format!("Could not open network settings: {error}"))
 }
 
+
+#[derive(Serialize, Clone)]
+struct GpuInfo {
+    name: Option<String>,
+    utilization_percent: Option<f32>,
+    temperature_c: Option<f32>,
+    memory_used_bytes: Option<u64>,
+    memory_total_bytes: Option<u64>,
+    source: String,
+}
+
+#[derive(Serialize, Clone)]
+struct BatteryInfo {
+    present: bool,
+    charge_percent: Option<f32>,
+    is_charging: Option<bool>,
+    health_percent: Option<f32>,
+    time_remaining_minutes: Option<u64>,
+    source: String,
+}
+
+#[derive(Serialize, Clone)]
+struct HardwareStatus {
+    gpu: GpuInfo,
+    battery: BatteryInfo,
+}
+
+fn command_text(program: &str, args: &[&str]) -> Option<String> {
+    let output = Command::new(program).args(args).output().ok()?;
+    if !output.status.success() { return None; }
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn parse_nvidia_gpu() -> Option<GpuInfo> {
+    let output = command_text("nvidia-smi", &["--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"])?;
+    let line = output.lines().next()?;
+    let fields: Vec<&str> = line.split(',').map(str::trim).collect();
+    if fields.len() < 5 { return None; }
+    let number = |s: &str| s.parse::<f32>().ok();
+    Some(GpuInfo {
+        name: Some(fields[0].to_string()),
+        utilization_percent: number(fields[1]),
+        temperature_c: number(fields[2]),
+        memory_used_bytes: number(fields[3]).map(|v| (v as u64) * 1024 * 1024),
+        memory_total_bytes: number(fields[4]).map(|v| (v as u64) * 1024 * 1024),
+        source: "NVIDIA System Management Interface".into(),
+    })
+}
+
+fn detect_gpu() -> GpuInfo {
+    if let Some(gpu) = parse_nvidia_gpu() { return gpu; }
+    #[cfg(target_os = "windows")]
+    let name = command_text("powershell", &["-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController | Select-Object -First 1 -ExpandProperty Name)"]);
+    #[cfg(target_os = "macos")]
+    let name = command_text("sh", &["-c", "system_profiler SPDisplaysDataType | awk -F': ' '/Chipset Model:|Chip:/{print $2; exit}'"]);
+    #[cfg(target_os = "linux")]
+    let name = command_text("sh", &["-c", "lspci 2>/dev/null | grep -m1 -E 'VGA compatible controller|3D controller|Display controller' | sed 's/.*: //'"]);
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    let name: Option<String> = None;
+    GpuInfo { name, utilization_percent: None, temperature_c: None, memory_used_bytes: None, memory_total_bytes: None, source: "Adapter detection only; vendor telemetry unavailable".into() }
+}
+
+fn parse_key(text: &str, key: &str) -> Option<f32> {
+    text.lines().find_map(|line| {
+        let (k, value) = line.split_once('=')?;
+        if k.trim() == key { value.trim().parse::<f32>().ok() } else { None }
+    })
+}
+
+fn detect_battery() -> BatteryInfo {
+    #[cfg(target_os = "linux")]
+    {
+        use std::fs;
+        let root = std::path::Path::new("/sys/class/power_supply");
+        if let Ok(entries) = fs::read_dir(root) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let kind = fs::read_to_string(path.join("type")).unwrap_or_default();
+                if kind.trim() != "Battery" { continue; }
+                let read_num = |name: &str| fs::read_to_string(path.join(name)).ok()?.trim().parse::<f32>().ok();
+                let charge = read_num("capacity");
+                let full = read_num("energy_full").or_else(|| read_num("charge_full"));
+                let design = read_num("energy_full_design").or_else(|| read_num("charge_full_design"));
+                let health = full.zip(design).filter(|(_, d)| *d > 0.0).map(|(f,d)| (f/d*100.0).clamp(0.0,100.0));
+                let status = fs::read_to_string(path.join("status")).unwrap_or_default().to_lowercase();
+                return BatteryInfo { present: true, charge_percent: charge, is_charging: Some(status.contains("charging") || status.contains("full")), health_percent: health, time_remaining_minutes: None, source: "Linux power_supply".into() };
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(output) = command_text("ioreg", &["-rn", "AppleSmartBattery"]) {
+            let current = parse_key(&output, "CurrentCapacity");
+            let max = parse_key(&output, "MaxCapacity");
+            let design = parse_key(&output, "DesignCapacity");
+            let charging = output.lines().find(|l| l.contains("\"IsCharging\"")).map(|l| l.contains("Yes") || l.contains("true"));
+            let health = max.zip(design).filter(|(_,d)| *d > 0.0).map(|(m,d)| (m/d*100.0).clamp(0.0,100.0));
+            if let Some(charge) = current.zip(max).filter(|(_,m)| *m > 0.0).map(|(c,m)| c/m*100.0) {
+                return BatteryInfo { present: true, charge_percent: Some(charge), is_charging: charging, health_percent: health, time_remaining_minutes: None, source: "AppleSmartBattery".into() };
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let script = "$b=Get-CimInstance Win32_Battery | Select-Object -First 1; if($b){$s=Get-CimInstance -Namespace root/wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1; $d=Get-CimInstance -Namespace root/wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1; [pscustomobject]@{charge=$b.EstimatedChargeRemaining;status=$b.BatteryStatus;full=$s.FullChargedCapacity;design=$d.DesignedCapacity}|ConvertTo-Json -Compress}";
+        if let Some(output) = command_text("powershell", &["-NoProfile", "-Command", script]) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&output) {
+                let num = |key: &str| value.get(key).and_then(|v| v.as_f64()).map(|v| v as f32);
+                let health = num("full").zip(num("design")).filter(|(_,d)| *d > 0.0).map(|(f,d)| (f/d*100.0).clamp(0.0,100.0));
+                if let Some(charge) = num("charge") {
+                    let status = num("status").map(|v| v as u32);
+                    return BatteryInfo { present: true, charge_percent: Some(charge), is_charging: status.map(|s| s == 2 || s == 6 || s == 7 || s == 8 || s == 9), health_percent: health, time_remaining_minutes: None, source: "Windows battery/WMI".into() };
+                }
+            }
+        }
+    }
+    BatteryInfo { present: false, charge_percent: None, is_charging: None, health_percent: None, time_remaining_minutes: None, source: "No supported battery telemetry detected".into() }
+}
+
+#[tauri::command]
+fn get_hardware_status() -> HardwareStatus {
+    HardwareStatus { gpu: detect_gpu(), battery: detect_battery() }
+}
+
+#[tauri::command]
+fn schedule_power_action(action: String) -> Result<(), String> {
+    match action.as_str() {
+        "shutdown" => {
+            #[cfg(target_os = "windows")]
+            let result = Command::new("shutdown").args(["/s", "/t", "30", "/c", "SYSTEM-V requested shutdown"]).spawn();
+            #[cfg(target_os = "macos")]
+            let result = Command::new("osascript").args(["-e", "do shell script \"shutdown -h +1\" with administrator privileges"]).spawn();
+            #[cfg(all(unix, not(target_os = "macos")))]
+            let result = Command::new("shutdown").args(["-h", "+1"]).spawn();
+            result.map(|_| ()).map_err(|e| format!("Could not schedule shutdown: {e}"))
+        },
+        "restart" => {
+            #[cfg(target_os = "windows")]
+            let result = Command::new("shutdown").args(["/r", "/t", "30", "/c", "SYSTEM-V requested restart"]).spawn();
+            #[cfg(target_os = "macos")]
+            let result = Command::new("osascript").args(["-e", "do shell script \"shutdown -r +1\" with administrator privileges"]).spawn();
+            #[cfg(all(unix, not(target_os = "macos")))]
+            let result = Command::new("shutdown").args(["-r", "+1"]).spawn();
+            result.map(|_| ()).map_err(|e| format!("Could not schedule restart: {e}"))
+        },
+        _ => Err("Unknown power action".into())
+    }
+}
+
+#[tauri::command]
+fn cancel_power_action() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let result = Command::new("shutdown").arg("/a").spawn();
+    #[cfg(target_os = "macos")]
+    let result = Command::new("osascript").args(["-e", "do shell script \"killall shutdown 2>/dev/null || true\" with administrator privileges"]).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = Command::new("shutdown").arg("-c").spawn();
+    result.map(|_| ()).map_err(|e| format!("Could not cancel scheduled power action: {e}"))
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -234,7 +394,10 @@ fn main() {
             open_terminal,
             get_wifi_ssid,
             open_file_manager,
-            open_network_settings
+            open_network_settings,
+            get_hardware_status,
+            schedule_power_action,
+            cancel_power_action
         ])
         .run(tauri::generate_context!())
         .expect("error while running SYSTEM-V");
