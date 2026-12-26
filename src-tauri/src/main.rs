@@ -158,6 +158,47 @@ fn open_terminal() -> Result<(), String> {
 }
 
 #[tauri::command]
+fn get_wifi_ssid() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        let output = Command::new("netsh").args(["wlan", "show", "interfaces"]).output().ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        return text.lines().find_map(|line| {
+            let (key, value) = line.trim().split_once(':')?;
+            if key.trim() == "SSID" && !value.trim().is_empty() {
+                Some(value.trim().to_string())
+            } else {
+                None
+            }
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let output = Command::new("networksetup").args(["-getairportnetwork", "en0"]).output().ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        return text.trim().strip_prefix("Current Wi-Fi Network:").map(|name| name.trim().to_string());
+    }
+
+    #[cfg(all(target_os = "linux", not(target_os = "macos")))]
+    {
+        let output = Command::new("nmcli").args(["-t", "-f", "active,ssid", "dev", "wifi"]).output().ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        return text.lines().find_map(|line| {
+            let (active, ssid) = line.split_once(':')?;
+            if active == "yes" && !ssid.trim().is_empty() {
+                Some(ssid.trim().to_string())
+            } else {
+                None
+            }
+        });
+    }
+
+    #[allow(unreachable_code)]
+    None
+}
+
+#[tauri::command]
 fn open_file_manager() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let result = Command::new("explorer").spawn();
@@ -191,6 +232,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_system_snapshot,
             open_terminal,
+            get_wifi_ssid,
             open_file_manager,
             open_network_settings
         ])
