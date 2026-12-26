@@ -1,6 +1,6 @@
 [package]
 name = "system-v"
-version = "0.2.0"
+version = "0.3.0"
 description = "SYSTEM-V system control and vital data"
 authors = ["SYSTEM-V contributors"]
 edition = "2021"
