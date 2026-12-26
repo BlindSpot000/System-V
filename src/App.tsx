@@ -226,7 +226,7 @@ export default function App() {
         </div>
         {powerPending && <p className="power-warning">A power action was requested. Use cancel if you changed your mind; operating-system permissions may affect cancellation.</p>}
       </section>}
-\n      <footer><span>SYSTEM-V <b>0.2.0</b></span><span><Clock3 size={13} /> Refreshes every 2 seconds</span></footer>
+\n      <footer><span>SYSTEM-V <b>0.3.0</b></span><span><Clock3 size={13} /> Refreshes every 2 seconds</span></footer>
     </section>
   </main>;
 }
