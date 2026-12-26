@@ -12,7 +12,7 @@ SYSTEM-V is a lightweight desktop control center designed to make essential devi
 
 The app uses a shared React interface and a Rust/Tauri native layer. Platform-specific actions are isolated behind native commands, while system telemetry is collected through cross-platform APIs where possible.
 
-## Current implementation — 0.2.0
+## Current implementation — 0.3.0
 
 - Live CPU utilization and processor identification
 - CPU frequency where reported by the OS
@@ -24,19 +24,23 @@ The app uses a shared React interface and a Rust/Tauri native layer. Platform-sp
 - Rolling CPU and memory usage graphs
 - OS version, hostname, and uptime
 - OS-aware terminal, file manager, and network-settings launchers
+- GPU adapter detection; NVIDIA utilization, temperature, and VRAM when `nvidia-smi` is available
+- Battery charge/state and health estimates when the operating system exposes capacity data
+- Confirmed shutdown/restart scheduling with a grace period and cancellation control
 - Responsive dark dashboard
 
 ## Important compatibility notes
 
 Hardware sensor visibility varies by operating system, firmware, hardware, and permissions. Temperature is currently an average of sensors exposed by the platform sensor API; it is not guaranteed to be CPU package temperature.
 
-GPU utilization, Wi-Fi SSID/signal details, process termination, and power controls are not implemented yet. The interface should display unavailable data honestly rather than invent readings.
+GPU utilization, temperature, and VRAM currently require NVIDIA `nvidia-smi`; other adapters are identified where possible but vendor telemetry is not yet available. Battery health depends on design/full-charge capacity being exposed by firmware and OS APIs. Battery time-remaining estimates and Wi-Fi signal strength are not implemented. Shutdown/restart commands may require administrator privileges; SYSTEM-V confirms the request and schedules a short grace period, but OS policy can prevent scheduling or cancellation. The interface displays unavailable readings rather than inventing data.
 
 ## Tech stack
 
 - [Tauri 2](https://v2.tauri.app/)
 - Rust
 - [sysinfo](https://crates.io/crates/sysinfo)
+- serde_json for native battery metadata parsing
 - React + TypeScript + Vite
 - Lucide icons
 
