@@ -222,7 +222,7 @@ export default function App() {
         <div className="power-actions">
           <button className="power-button shutdown" onClick={() => void runPowerAction("shutdown")} disabled={busy}><Power size={17}/> Shut down</button>
           <button className="power-button restart" onClick={() => void runPowerAction("restart")} disabled={busy}><RotateCcw size={17}/> Restart</button>
-          <button className="power-button cancel" onClick={() => void cancelPowerAction()} disabled={busy || !powerPending}>Cancel scheduled action</button>
+          <button className="power-button cancel" onClick={() => void cancelPowerAction()} disabled={busy}>Cancel scheduled action</button>
         </div>
         {powerPending && <p className="power-warning">A power action was requested. Use cancel if you changed your mind; operating-system permissions may affect cancellation.</p>}
       </section>}
