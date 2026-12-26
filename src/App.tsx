@@ -74,6 +74,7 @@ export default function App() {
   const [cpuHistory, setCpuHistory] = useState<number[]>([]);
   const [memoryHistory, setMemoryHistory] = useState<number[]>([]);
   const [activeSection, setActiveSection] = useState("Overview");
+  const [wifiSsid, setWifiSsid] = useState<string | null>(null);
 
   const refresh = async () => {
     try {
@@ -91,7 +92,10 @@ export default function App() {
   useEffect(() => {
     void refresh();
     const timer = window.setInterval(() => void refresh(), 2000);
-    return () => window.clearInterval(timer);
+    const loadWifi = () => invoke<string | null>("get_wifi_ssid").then(setWifiSsid).catch(() => setWifiSsid(null));
+    void loadWifi();
+    const wifiTimer = window.setInterval(loadWifi, 30000);
+    return () => { window.clearInterval(timer); window.clearInterval(wifiTimer); };
   }, []);
 
   const memoryPercent = snapshot ? percent(snapshot.memory_used_bytes, snapshot.memory_total_bytes) : 0;
@@ -147,6 +151,7 @@ export default function App() {
         <div className="network-stats">
           <div><ArrowDownToLine size={16}/><span>Download</span><strong>{snapshot ? rate(snapshot.network_receive_bytes_per_sec) : "—"}</strong></div>
           <div><ArrowUpFromLine size={16}/><span>Upload</span><strong>{snapshot ? rate(snapshot.network_transmit_bytes_per_sec) : "—"}</strong></div>
+          <div><span>Wi-Fi network</span><strong>{wifiSsid || "Unavailable / not connected"}</strong></div>
           <div><span>Received total</span><strong>{snapshot ? bytes(snapshot.network_received_bytes) : "—"}</strong></div>
           <div><span>Sent total</span><strong>{snapshot ? bytes(snapshot.network_transmitted_bytes) : "—"}</strong></div>
         </div>
